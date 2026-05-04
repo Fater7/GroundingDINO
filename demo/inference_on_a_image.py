@@ -1,6 +1,13 @@
 import argparse
+import ast
 import os
 import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("MPLCONFIGDIR", os.path.join(REPO_ROOT, ".cache", "matplotlib"))
+os.environ.setdefault("HF_HOME", os.path.join(REPO_ROOT, ".cache", "huggingface"))
+os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
+os.makedirs(os.environ["HF_HOME"], exist_ok=True)
 
 import numpy as np
 import torch
@@ -70,9 +77,22 @@ def load_image(image_path):
     return image_pil, image
 
 
-def load_model(model_config_path, model_checkpoint_path, cpu_only=False):
+def resolve_device(device="auto", cpu_only=False):
+    if cpu_only:
+        return "cpu"
+    if device != "auto":
+        return device
+    if torch.cuda.is_available():
+        return "cuda"
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def load_model(model_config_path, model_checkpoint_path, device="auto", cpu_only=False):
     args = SLConfig.fromfile(model_config_path)
-    args.device = "cuda" if not cpu_only else "cpu"
+    device = resolve_device(device=device, cpu_only=cpu_only)
+    args.device = device
     model = build_model(args)
     checkpoint = torch.load(model_checkpoint_path, map_location="cpu")
     load_res = model.load_state_dict(clean_state_dict(checkpoint["model"]), strict=False)
@@ -81,13 +101,23 @@ def load_model(model_config_path, model_checkpoint_path, cpu_only=False):
     return model
 
 
-def get_grounding_output(model, image, caption, box_threshold, text_threshold=None, with_logits=True, cpu_only=False, token_spans=None):
+def get_grounding_output(
+    model,
+    image,
+    caption,
+    box_threshold,
+    text_threshold=None,
+    with_logits=True,
+    device="auto",
+    cpu_only=False,
+    token_spans=None,
+):
     assert text_threshold is not None or token_spans is not None, "text_threshould and token_spans should not be None at the same time!"
     caption = caption.lower()
     caption = caption.strip()
     if not caption.endswith("."):
         caption = caption + "."
-    device = "cuda" if not cpu_only else "cpu"
+    device = resolve_device(device=device, cpu_only=cpu_only)
     model = model.to(device)
     image = image.to(device)
     with torch.no_grad():
@@ -117,11 +147,11 @@ def get_grounding_output(model, image, caption, box_threshold, text_threshold=No
     else:
         # given-phrase mode
         positive_maps = create_positive_map_from_span(
-            model.tokenizer(text_prompt),
+            model.tokenizer(caption),
             token_span=token_spans
-        ).to(image.device) # n_phrase, 256
+        ).to(image.device)  # n_phrase, 256
 
-        logits_for_phrases = positive_maps @ logits.T # n_phrase, nq
+        logits_for_phrases = positive_maps @ logits.T  # n_phrase, nq
         all_logits = []
         all_phrases = []
         all_boxes = []
@@ -169,6 +199,12 @@ if __name__ == "__main__":
                         ")
 
     parser.add_argument("--cpu-only", action="store_true", help="running on cpu only!, default=False")
+    parser.add_argument(
+        "--device",
+        default="auto",
+        choices=["auto", "cpu", "mps", "cuda"],
+        help="running device, default: auto",
+    )
     args = parser.parse_args()
 
     # cfg
@@ -186,7 +222,7 @@ if __name__ == "__main__":
     # load image
     image_pil, image = load_image(image_path)
     # load model
-    model = load_model(config_file, checkpoint_path, cpu_only=args.cpu_only)
+    model = load_model(config_file, checkpoint_path, device=args.device, cpu_only=args.cpu_only)
 
     # visualize raw image
     image_pil.save(os.path.join(output_dir, "raw_image.jpg"))
@@ -194,12 +230,20 @@ if __name__ == "__main__":
     # set the text_threshold to None if token_spans is set.
     if token_spans is not None:
         text_threshold = None
+        token_spans = ast.literal_eval(token_spans)
         print("Using token_spans. Set the text_threshold to None.")
 
 
     # run model
     boxes_filt, pred_phrases = get_grounding_output(
-        model, image, text_prompt, box_threshold, text_threshold, cpu_only=args.cpu_only, token_spans=eval(f"{token_spans}")
+        model,
+        image,
+        text_prompt,
+        box_threshold,
+        text_threshold,
+        cpu_only=args.cpu_only,
+        token_spans=token_spans,
+        device=args.device,
     )
 
     # visualize pred
