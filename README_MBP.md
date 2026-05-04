@@ -28,6 +28,20 @@ export MPLCONFIGDIR="$PWD/.cache/matplotlib"
 export HF_HOME="$PWD/.cache/huggingface"
 ```
 
+`bert-base-uncased` is the BERT text encoder used to convert text prompts into
+token features. Its main cached weight file is:
+
+```text
+.cache/huggingface/hub/models--bert-base-uncased/snapshots/<commit>/model.safetensors
+```
+
+Hugging Face stores snapshot files as links into `blobs/`, so the same weight
+also appears under:
+
+```text
+.cache/huggingface/hub/models--bert-base-uncased/blobs/
+```
+
 ## Weights
 
 ```bash
@@ -50,3 +64,27 @@ python demo/inference_on_a_image.py \
 
 `--device auto` is also supported. On this MBP environment, PyTorch reported no
 CUDA and no MPS, so CPU is the verified path.
+
+## Disk Usage
+
+Current verified local footprint:
+
+```text
+GroundingDINO checkpoint     662M   weights/groundingdino_swint_ogc.pth
+BERT text encoder cache      421M   .cache/huggingface
+Matplotlib cache             164K   .cache/matplotlib
+Inference outputs            <1M    outputs/
+Conda environment            1.0G   /opt/miniconda3/envs/groundingdino
+Conda package cache          837M   /opt/miniconda3/pkgs
+```
+
+The required model/runtime assets inside the repo are about `1.1G`:
+
+```text
+662M GroundingDINO checkpoint
+421M bert-base-uncased cache
+```
+
+The total machine footprint after creating the conda environment is about
+`2.9G`. The conda package cache is only a download cache; after the environment
+is stable, it can be cleaned without affecting this repo's files.
